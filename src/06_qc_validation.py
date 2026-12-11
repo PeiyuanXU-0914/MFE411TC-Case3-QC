@@ -46,9 +46,14 @@ def capacity_allocations(folds, total_budget):
     return allocation
 
 
-def matched_capacity(scores, ng, folds):
+def top_k_ng(scores, ng, tie_priority, k):
+    """Count observed NG in the K highest scores, with label-blind ties."""
+    ranking = np.lexsort((tie_priority, -scores))
+    return int(ng[ranking[:k]].sum())
+
+
+def matched_capacity(scores, ng, folds, tie_priority):
     """Rank within each held-out fold using the same K and label-blind tie break."""
-    tie_priority = np.random.default_rng(SEED).permutation(len(ng))
     positive_count = int(ng.sum())
     rows = []
     for fraction in BUDGET_FRACTIONS:
@@ -56,21 +61,32 @@ def matched_capacity(scores, ng, folds):
         allocation = capacity_allocations(folds, total_budget)
         random_expected = sum(k * ng[idx].mean() for idx, k in zip(folds, allocation))
         for label, values in scores.items():
-            caught = 0
-            for idx, k in zip(folds, allocation):
-                rank = np.lexsort((tie_priority[idx], -values[idx]))
-                caught += int(ng[idx[rank[:k]]].sum())
+            caught = sum(top_k_ng(values[idx], ng[idx], tie_priority[idx], k) for idx, k in zip(folds, allocation))
             rows.append({
                 "Offline budget (%)": round(fraction * 100),
                 "Reviewed K": total_budget,
                 "Method": label,
                 "NG caught": caught,
-                "NG missed": positive_count - caught,
+                "NG not prioritised": positive_count - caught,
                 "Other records reviewed": total_budget - caught,
                 "NG recall (%)": round(100 * caught / positive_count, 2),
                 "Review precision (%)": round(100 * caught / total_budget, 2),
                 "Random expected NG caught": round(float(random_expected), 2),
             })
+    return pd.DataFrame(rows)
+
+
+def fold_comparison(scores, ng, folds, tie_priority):
+    """Compare LightGBM with the forest at the principal budget on each fold."""
+    allocation = capacity_allocations(folds, round(0.10 * len(ng)))
+    rows = []
+    for fold, (idx, k) in enumerate(zip(folds, allocation), start=1):
+        rf = top_k_ng(scores["Random forest"][idx], ng[idx], tie_priority[idx], k)
+        lgbm = top_k_ng(scores["LightGBM"][idx], ng[idx], tie_priority[idx], k)
+        rows.append({
+            "Fold": fold, "N": len(idx), "NG": int(ng[idx].sum()), "Reviewed K": k,
+            "Forest NG caught": rf, "LightGBM NG caught": lgbm, "LightGBM minus forest": lgbm - rf,
+        })
     return pd.DataFrame(rows)
 
 
@@ -87,7 +103,7 @@ def grouped_contributions(encoded, values, index):
 
 
 def main():
-    """Generate the two decision tables and a matched-model SHAP diagnostic."""
+    """Generate transfer, budget and matched-model SHAP evidence."""
     root = Path(__file__).resolve().parent.parent
     output = root / "outputs"
     df = pd.read_csv(output / "cleaned" / "etch_cleaned_full.csv")
@@ -104,6 +120,8 @@ def main():
 
     transfer = []
     inspection_scores = {}
+    machine_budget = []
+    tie_priority = np.random.default_rng(SEED).permutation(len(ng))
     attributions = []
     for protocol, splits in protocols.items():
         base_specs = {"Random forest": random_forest_estimator, "LightGBM": lightgbm_estimator}
@@ -132,6 +150,16 @@ def main():
                         {"Validation": protocol, "Row": names[key], "Model": label},
                         y[val_idx], ng[val_idx], pred[val_idx],
                     ))
+                    # Each held-out machine has its own queue and cannot exceed 10%.
+                    k = len(val_idx) // 10
+                    count_ng = int(ng[val_idx].sum())
+                    caught = top_k_ng(pred[val_idx], ng[val_idx], tie_priority[val_idx], k)
+                    machine_budget.append({
+                        "Held-out machine": names[key], "Model": label, "N": len(val_idx), "NG": count_ng,
+                        "Reviewed K": k, "NG caught": caught, "NG not prioritised": count_ng - caught,
+                        "Other records reviewed": k - caught,
+                        "NG recall (%)": round(100 * caught / count_ng, 2) if count_ng else np.nan,
+                    })
             assert np.isfinite(pred).all()
             if label != "Ridge":
                 transfer.append(regression_metrics(
@@ -144,8 +172,15 @@ def main():
     tables = output / "tables"
     pd.DataFrame(transfer).to_csv(tables / "qc_transfer_no_equipment_id.csv", index=False, encoding="utf-8-sig")
     inspection_scores = {k: inspection_scores[k] for k in ("Ridge", "Random forest", "LightGBM", "Shallow NG tree")}
-    matched_capacity(inspection_scores, ng, [idx for _, idx in protocols[STRATIFIED]]).to_csv(
+    stratified_queues = [idx for _, idx in protocols[STRATIFIED]]
+    matched_capacity(inspection_scores, ng, stratified_queues, tie_priority).to_csv(
         tables / "qc_matched_inspection_budget.csv", index=False, encoding="utf-8-sig"
+    )
+    pd.DataFrame(machine_budget).to_csv(
+        tables / "qc_heldout_machine_budget.csv", index=False, encoding="utf-8-sig"
+    )
+    fold_comparison(inspection_scores, ng, stratified_queues, tie_priority).to_csv(
+        tables / "qc_fold_comparison_k10.csv", index=False, encoding="utf-8-sig"
     )
     held_out_shap = pd.concat(attributions, verify_integrity=True)
     assert sorted(held_out_shap.index) == list(range(len(X)))
@@ -154,7 +189,7 @@ def main():
     summary["Mean absolute joint SHAP"] = summary["Mean absolute joint SHAP"].round(4)
     summary["O2 vs CF4 Pearson r"] = round(float(X["O2"].corr(X["CF4"])), 12)
     summary.to_csv(tables / "qc_matched_lightgbm_shap.csv", index=False, encoding="utf-8-sig")
-    print("Wrote controlled transfer, matched-capacity and scored-model SHAP summaries.")
+    print("Wrote machine transfer, held-out budgets, fold comparisons and the scored-model SHAP summary.")
 
 
 if __name__ == "__main__":
