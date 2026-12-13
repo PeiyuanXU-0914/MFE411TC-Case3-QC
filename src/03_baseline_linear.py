@@ -120,7 +120,7 @@ def cross_validate_linear_model(
 
     metrics = evaluate_predictions(y, oof_preds)
     result = {
-        "Model (模型)": model_name,
+        "Model (模型)": model_name.format(n_inputs=X_train.shape[1]),
         "Validation_Scheme (验证方式)": cv_mode,
         "RMSE (均方根误差-越低越好)": metrics["RMSE"],
         "MAE (平均绝对误差-越低越好)": metrics["MAE"],
@@ -215,9 +215,9 @@ def main() -> None:
     with TemporaryDirectory(prefix="case3-linear-") as cache_dir:
         cache = Memory(cache_dir, verbose=0)
         experiments = [
-            ("Ridge (Full 90 features)", lambda: model_pipeline(RidgeCV(alphas=RIDGE_ALPHAS), scale_numeric=True), False),
+            ("Ridge (Full {n_inputs} features)", lambda: model_pipeline(RidgeCV(alphas=RIDGE_ALPHAS), scale_numeric=True), False),
             ("Ridge (Pruned per fold)", lambda: pruned_linear_search(Ridge(), RIDGE_ALPHAS, seed=RANDOM_SEED, memory=cache), True),
-            ("Lasso (Full 90 features)", lambda: model_pipeline(LassoCV(cv=5, random_state=RANDOM_SEED, max_iter=10000), scale_numeric=True), False),
+            ("Lasso (Full {n_inputs} features)", lambda: model_pipeline(LassoCV(cv=5, random_state=RANDOM_SEED, max_iter=10000), scale_numeric=True), False),
             ("Lasso (Pruned per fold)", lambda: pruned_linear_search(Lasso(max_iter=10000, selection="random", random_state=RANDOM_SEED), LASSO_ALPHAS, seed=RANDOM_SEED, memory=cache), False),
         ]
 
@@ -230,7 +230,7 @@ def main() -> None:
                 if cv_mode == "5-Fold Stratified" and res["R2 (拟合优度-越高越好)"] > best_5fold_r2:
                     best_5fold_r2 = float(res["R2 (拟合优度-越高越好)"])
                     best_oof = oof
-                    best_label = name
+                    best_label = res["Model (模型)"]
 
         coef_df = extract_standardized_coefficients(df_full, cache)
 

@@ -104,7 +104,7 @@ def run_cv_experiment(
         X_train, X_val = X.iloc[train_idx], X.iloc[val_idx]
         y_train = y[train_idx]
 
-        # Drop EQP_ID during Leave-One-EQP-Out so unseen machines rely purely on sensor physics
+        # Hold out the equipment identifier while retaining Chamber ID and process inputs.
         if cv_mode == "Leave-One-EQP-Out" and "EQP_ID" in X_train.columns:
             X_train = X_train.drop(columns=["EQP_ID"])
             X_val = X_val.drop(columns=["EQP_ID"])
@@ -133,7 +133,7 @@ def run_cv_experiment(
 def compute_equipment_error_analysis(
     df: pd.DataFrame, y_pred: np.ndarray
 ) -> pd.DataFrame:
-    """Break down prediction error and NG recall per equipment ID for the best model."""
+    """Summarise the observed NG rate and prediction errors by equipment for the best five-fold model."""
     temp = pd.DataFrame(
         {
             "EQP_ID": df["EQP_ID"],
