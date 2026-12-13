@@ -6,7 +6,7 @@ E-SD-Damage Analysis).
 
 Runs all six pipeline stages sequentially using the active Python interpreter:
     1. src/01_eda_audit.py            -> Data audit tables & JSON summaries
-    2. src/02_data_cleaning.py        -> Cleaning, collinearity pruning & EDA plots
+    2. src/02_data_cleaning.py        -> Cleaning, constant removal & EDA plots
     3. src/03_baseline_linear.py      -> Leakage-free linear baselines (Ridge & Lasso)
     4. src/04_advanced_models.py      -> Decision Tree, RF, LightGBM & ablations
     5. src/05_shap_interpretability.py -> SHAP attributions, dependence plots & NG rules
