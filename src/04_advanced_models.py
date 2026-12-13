@@ -9,7 +9,7 @@ Models compared against the Linear Baseline (Ridge):
     2. Random Forest Regressor (bagged tree ensemble)
     3. LightGBM Regressor (gradient boosted decision trees)
     4. Ablations:
-       - Feature set: Full (90 features) vs Collinearity-Pruned (selected in each training fold)
+       - Feature set: Full (90 inputs for stratified CV, 89 for LOEO) vs Collinearity-Pruned (selected in each training fold)
        - Target transform: Raw Y vs log1p(Y) (for right-skewed target)
 
 All models are evaluated using the same outer validation splits:
@@ -114,6 +114,8 @@ def run_cv_experiment(
         oof_preds[val_idx] = model.predict(X_val)
 
     m = evaluate_predictions(y, oof_preds)
+    if feature_set_label == "Full":
+        feature_set_label = f"Full {X_train.shape[1]}"
     row = {
         "Model (模型)": model_label,
         "Feature_Set (特征集)": feature_set_label,
@@ -306,7 +308,9 @@ def plot_loeo_and_equipment_errors(
 
     # Panel A: 5-Fold Stratified vs Leave-One-EQP-Out NG ROC-AUC across models
     comp = metrics_df.copy()
-    comp["Model_Label"] = comp["Model (模型)"] + "\n(" + comp["Feature_Set (特征集)"] + ")"
+    # Keep the two validation bars paired despite their different full input counts.
+    feature_labels = comp["Feature_Set (特征集)"].str.replace(r"^Full \d+$", "Full", regex=True)
+    comp["Model_Label"] = comp["Model (模型)"] + "\n(" + feature_labels + ")"
     sns.barplot(
         data=comp,
         y="Model_Label",
@@ -391,21 +395,21 @@ def main() -> None:
             ("Ridge Baseline", "Pruned per fold", lambda: pruned_linear_search(Ridge(), RIDGE_ALPHAS, seed=RANDOM_SEED, memory=cache)),
             (
                 "Decision Tree",
-                "Full 90",
+                "Full",
                 lambda: model_pipeline(DecisionTreeRegressor(max_depth=6, min_samples_leaf=10, random_state=RANDOM_SEED)),
             ),
             (
                 "Random Forest",
-                "Full 90",
+                "Full",
                 lambda: model_pipeline(
                     random_forest_estimator()
                 ),
             ),
-            ("LightGBM", "Full 90", lambda: model_pipeline(lightgbm_estimator())),
+            ("LightGBM", "Full", lambda: model_pipeline(lightgbm_estimator())),
             ("LightGBM", "Pruned per fold", lambda: model_pipeline(lightgbm_estimator(), prune=True)),
             (
                 "LightGBM + log1p(Y)",
-                "Full 90",
+                "Full",
                 lambda: model_pipeline(
                     TransformedTargetRegressor(
                         regressor=lightgbm_estimator(),
@@ -421,12 +425,13 @@ def main() -> None:
                 row, oof = run_cv_experiment(df_full, model_label, feat_label, factory, cv_mode)
                 all_rows.append(row)
                 if cv_mode == "5-Fold Stratified":
-                    oof_5fold_map[f"{model_label} ({feat_label})"] = oof
+                    display_label = f"{model_label} ({row['Feature_Set (特征集)']})"
+                    oof_5fold_map[display_label] = oof
                     if float(row["R2 (拟合优度-越高越好)"]) > best_r2:
                         best_r2 = float(row["R2 (拟合优度-越高越好)"])
                         best_oof = oof
                         best_info = (
-                            f"{model_label} ({feat_label})",
+                            display_label,
                             best_r2,
                             float(row["RMSE (均方根误差-越低越好)"]),
                         )
